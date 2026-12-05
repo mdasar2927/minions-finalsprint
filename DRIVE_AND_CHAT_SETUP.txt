@@ -1,0 +1,22 @@
+ARCHIV v5 — Google Drive + clean chat
+
+Update an existing working Vercel project. Do not replace .vercel or .env.local.
+1. Extract the ZIP directly into the project directory (public/index.html, api/adaption.py, vercel.json).
+2. Enable Google Drive API in Google Cloud project archiv-minions:
+   https://console.cloud.google.com/apis/library/drive.googleapis.com?project=archiv-minions
+3. Google Auth Platform > Data Access: add https://www.googleapis.com/auth/drive.readonly.
+   Keep existing Gmail scope; keep the approved company Google account as a test user.
+   The new scope is restricted and requires consent; public production usage requires Google verification as applicable.
+4. Publish the included updated firestore.rules to archiv-minions. Existing UID-scoped documents, meetings, Gmail config and prior imports are retained. The Drive connector uses the same config/emailImport.companyEmail value as Gmail.
+   firebase deploy --only firestore:rules --project archiv-minions
+5. npx vercel --prod
+6. Sign in as the approved company account. Data Sources > Google Drive > Connect company Drive > Browse files. Open a folder or preview a supported file. Review text, click Analyze & save file. Approve only synthetic/authorized business test content for transmission to Adaption.
+7. Knowledge Hub > Drive shows saved imports. Ask Echo searches Drive, PDFs and Gmail together. Review any extracted meetings in Meetings & Tasks; alerts appear in the bell/Alert Manager. Remove import deletes only ARCHIV data, not the original Drive file or confirmed meetings.
+
+Supported: PDF (8 pages), TXT/CSV (200,000 chars), PNG/JPG (English OCR), Google Docs (plain text), Slides (PDF export, max 8 pages), Sheets (first sheet CSV only). Max 10 MB/file; Google export limits apply. Browses My Drive root and nested folders, 30 items per page; Shared Drives, shortcuts, Office file parsing, automatic sync and revision updates are not included. Drive access token is in memory only and must be renewed when expired. No background scanning. Duplicate imports are rejected by file ID; remove/reimport for revisions. Extracted content remains in Firestore until removed even if Drive permission changes. Source text is sent to Adaption only after confirmation. Source excerpts (10,000 chars) are analyzed in a single inference call; extracted pages are retained. Meetings require confirmation; reminders are in-app while open, as before. Imported knowledge is private to the importing Firebase UID, not organization-shared.
+
+Chat now renders simple headings, bold, italic, lists and code safely, with numbered citations and named source buttons. Citation IDs are mapped to actual retrieved documents, not invented by the renderer. Technical IDs that genuinely occur in source content can still appear in an answer. No raw model HTML is rendered. Existing 500 output-token and retrieval limits remain; no additional AI calls per chat.
+
+Test: create a synthetic Google Doc called Project Atlas — Drive Test, containing: 'Checkout retries were fixed by raising the timeout from 5 to 15 seconds. Release remains blocked until QA signs off. The Project Atlas review meeting is scheduled on December 15, 2026 from 11:00 to 11:30 AM IST.' Import and verify knowledge, meeting drafts, alert, and a chat answer to 'What fixed the checkout retries in the Atlas Drive document?' A source button should display the document title rather than its Firestore ID.
+
+Validation: inline JS syntax, Python syntax, local citation/formatting and Drive MIME mapping tests. Live Google OAuth, Firestore rules deployment, OCR, and Vercel execution must be tested on your account. The existing proxy and Vercel configuration are unchanged. Do not publish real company data before checking Google API user data policy, verification, authorization and Adaption data handling.

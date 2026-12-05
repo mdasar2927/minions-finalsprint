@@ -1,0 +1,3 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>ARCHIV GitHub authorization</title><body><p id="status">Returning to ARCHIV…</p><script>
+const p=new URLSearchParams(location.search),msg={type:'archiv-github-oauth',code:p.get('code'),state:p.get('state'),error:p.get('error')};history.replaceState(null,'',location.pathname);if(window.opener){window.opener.postMessage(msg,location.origin);window.close();}else document.getElementById('status').textContent='Return to ARCHIV and reconnect GitHub from the application.';
+</script></body></html>

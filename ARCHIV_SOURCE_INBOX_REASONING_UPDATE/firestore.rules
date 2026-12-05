@@ -1,0 +1,53 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owns(uid) {
+      return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function approvedCompanyMailbox() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == get(/databases/$(database)/documents/config/emailImport).data.companyEmail;
+    }
+    match /config/emailImport {
+      allow get: if request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true && request.auth.token.email == resource.data.companyEmail;
+      allow list, write: if false;
+    }
+    match /users/{uid} {
+      allow read: if owns(uid);
+      allow create, update: if owns(uid) && request.resource.data.uid == uid && request.resource.data.keys().hasOnly(['uid','displayName','email','photoURL','createdAt','lastLoginAt']);
+      match /documents/{docId} {
+        allow read: if owns(uid);
+        allow create: if owns(uid) && request.resource.data.ownerUid == uid
+          && (request.resource.data.get('sourceKind', '') != 'gmail' ||
+              (approvedCompanyMailbox() && request.resource.data.mailbox == request.auth.token.email
+                && docId == 'gmail_' + request.resource.data.gmailMessageId))
+          && (request.resource.data.get('sourceKind', '') != 'drive' ||
+              (approvedCompanyMailbox() && request.resource.data.mailbox == request.auth.token.email
+                && docId == 'drive_' + request.resource.data.driveFileId))
+          && (request.resource.data.get('sourceKind', '') != 'github' ||
+              (approvedCompanyMailbox() && request.resource.data.mailbox == request.auth.token.email
+                && docId.matches('^github_[a-f0-9]{64}$')));
+        allow delete: if owns(uid) && resource.data.sourceKind in ['gmail', 'drive', 'github'];
+        match /pages/{pageId} {
+          allow read: if owns(uid);
+          allow delete: if owns(uid) && get(/databases/$(database)/documents/users/$(uid)/documents/$(docId)).data.sourceKind in ['gmail', 'drive', 'github'];
+          allow create: if owns(uid) && getAfter(/databases/$(database)/documents/users/$(uid)/documents/$(docId)).data.ownerUid == uid;
+        }
+      }
+      match /meetings/{meetingId} {
+        allow read, delete: if owns(uid);
+        allow create: if owns(uid) && request.resource.data.ownerUid == uid
+          && request.resource.data.keys().hasOnly(['ownerUid','title','date','startTime','endTime','timezone','sourceId','sourceLabel','evidence','createdAt'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
+          && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.startTime is string && request.resource.data.endTime is string
+          && request.resource.data.timezone is string && request.resource.data.timezone.size() <= 80
+          && request.resource.data.createdAt == request.time;
+      }
+    }
+    // Old shared demo collection and everything else: deny by default.
+    match /{document=**} { allow read, write: if false; }
+  }
+}

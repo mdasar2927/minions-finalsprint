@@ -1,0 +1,47 @@
+ARCHIV v7 — GitHub App (replaces the single-repository PAT connector)
+
+1. Open https://github.com/settings/apps/new (or create it in the company organization settings).
+   GitHub App name: a unique name, e.g. ARCHIV Minions.
+   Homepage URL: https://archiv-online.vercel.app
+   Callback URL: https://archiv-online.vercel.app/github-callback.html
+   Keep 'Request user authorization (OAuth) during installation' OFF; ARCHIV starts OAuth itself.
+   Disable Active webhook (not used). Leave device flow off; we use browser OAuth with PKCE.
+   Repository permissions: Metadata read-only (required), Contents read-only, Issues read-only,
+   Pull requests read-only. All other permissions No access. No account permissions needed.
+   For a single company test account/organization use 'Only on this account'; choose 'Any account'
+   only if authorized users need to install the app on other accounts. Keep expiring user access tokens enabled.
+   Create the app, generate a Client Secret, and note its Client ID (NOT the numeric App ID)
+   and the app slug from its page URL https://github.com/apps/<slug>.
+
+2. In your already linked Vercel project, set these production environment variables:
+   npx vercel env add GITHUB_APP_CLIENT_ID production
+   npx vercel env add GITHUB_APP_CLIENT_SECRET production
+   npx vercel env add GITHUB_APP_SLUG production
+   Default callback is the exact production URL above. If your production domain differs, set
+   GITHUB_APP_CALLBACK to its full HTTPS callback URL, and register the identical URL in GitHub.
+   Do not paste credentials into HTML. Existing GITHUB_TOKEN and GITHUB_REPO are no longer used;
+   revoke the old PAT and remove those environment variables after testing.
+
+3. Extract the update into the existing project root (keep .vercel and .env.local).
+   npx vercel --prod
+   No extra dependencies. Firestore rules remain unchanged from v6; if upgrading from an older
+   build, publish the included firestore.rules first.
+
+4. Sign in as the approved company Google user, open Data Sources -> GitHub -> Connect GitHub.
+   Authorize in the popup. If no repositories appear, click Install / manage repository access,
+   install the app on selected or all permitted repositories in GitHub, then Refresh repositories.
+   Select any authorized repo in Browse repository. Choose up to five in Monitor repositories.
+   The first available repository is monitored by default. No manual repo name/PAT required.
+   Installation authorization and user authorization are both required. The server only permits
+   repositories in the intersection of the signed-in GitHub user's and GitHub App's permissions.
+   Organization administrators may need to approve installations.
+
+5. Test with fictional README content and an issue. Verify repo switching, source inbox alerts,
+   preview, manual analysis/import, Knowledge Hub, calendar drafts and chat citations.
+
+Limits: 500 discovered repositories, up to five monitored repositories, first 20 eligible docs
+and 10 most recently updated issues/PRs per monitored repo per check. Browse supports up to 100
+eligible docs and paginated issues/PRs (10 pages). Very large trees or installations can be
+incomplete or hit server/network limits. Tokens are signed, UID-bound and held only in memory;
+refresh the app or expire a session and reconnect. No automatic installation or background sync.
+Do not authorize personal/sensitive repositories or import secrets. GitHub API reads only.

@@ -1,0 +1,43 @@
+ARCHIV v7 — unified source inbox and deeper chat
+
+DEPLOY: Extract ARCHIV_SOURCE_INBOX_REASONING_UPDATE.zip into your existing ARCHIV_online project
+folder, keeping .vercel and .env.local. Run npx vercel --prod. The existing Adaption API key is retained.
+Gmail and Drive use the previously enabled read-only APIs and approved config/emailImport companyEmail.
+GitHub App configuration is in GITHUB_SETUP.txt; it replaces GITHUB_TOKEN/GITHUB_REPO.
+
+DATA SOURCES: Click Connect Gmail & Drive to grant both read-only scopes once per session; separate
+existing connectors also work. The app checks recent metadata immediately after connecting, every
+2 minutes while open/visible, on focus (throttled), or through Check now. Gmail: latest 15 inbox
+messages; Drive: latest 30 file metadata results (supported formats only; includes authorized files
+outside the current folder); GitHub: limits in GITHUB_SETUP.txt. No AI calls during metadata checks.
+The top notification bell shows unread alert count; the Source inbox shows unchecked/updated items.
+'Unchecked' means not reviewed in ARCHIV, not Gmail's native unread flag. Review previews the
+content and marks the alert checked locally. Click Analyze & save to send text to AI and save
+knowledge/meeting drafts/alerts using the existing flow. Full email bodies, attachments, Drive
+content and GitHub bodies are only fetched upon review; no automatic mass AI ingestion.
+A previously imported source is filtered from pending items unless its recorded version changed.
+Drive tracks modified time and new GitHub imports track SHA/updated_at. Old GitHub imports without
+version metadata cannot reliably detect changes; remove and reimport if needed. For changed
+sources, remove the old import before saving a new version. Dismissed/read state is per browser
+and Firebase UID; it is not shared across devices. Alerts are in-app, not OS push notifications.
+No polling when the browser is closed. Google OAuth tokens and GitHub session are memory-only;
+reconnect after a page reload or expiration. No permanent refresh-token store or scheduler added.
+
+AI QUALITY: Standard imports/greetings retain gemma-4-26b-a4b-it and a 500-token cap (greetings
+300). Substantive chat defaults to gemma-4-31b-it, up to 1400 output tokens, up to six retrieved
+sources (previously three), up to 24000 characters of balanced evidence, and relevant excerpts.
+The prompt requests exact dates, numbers, version conflicts, source-grounded conclusions and
+clear citations. This is lexical retrieval, not a guaranteed exhaustive search or a benchmarked
+accuracy improvement. Model availability depends on the Adaption key. To try a larger model,
+set ADAPTION_REASONING_MODEL in Vercel production to qwen3.5-397b, or revert to gemma-4-26b-a4b-it,
+then redeploy. No automatic retry/fallback (to avoid duplicate charges). Larger context/models
+may consume more credits or run into rate limits. Adaption model list:
+https://docs.adaptionlabs.ai/inference-stacks/models/
+
+TEST: Connect company Google sources, send a fictional email and upload a fictional Drive PDF.
+Check the top bell and Source inbox; review and import; verify citations/meeting drafts. Install
+GitHub App on two synthetic repos, monitor both, create new issue; check new alert. Compare a
+cross-source question with conflicting dated evidence. Refresh; reconnect; check reviewed status
+persists locally and imported knowledge remains in Firestore. No live credentials were used in
+local tests. JavaScript syntax, Python compilation, mock GitHub repository authorization and
+stable ID tests, and mock pending/version/keyword excerpt tests passed.
