@@ -1,50 +1,89 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function owns(uid) {
-      return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com';
-    }
-    function approvedCompanyMailbox() {
+    function signedGoogle() {
       return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && request.auth.token.email_verified == true
-        && request.auth.token.email == get(/databases/$(database)/documents/config/emailImport).data.companyEmail;
+        && request.auth.token.email_verified == true && request.auth.token.email is string;
     }
-    function directoryAdmin() {
-      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && request.auth.token.email_verified == true
+    function bootstrapAdmin() {
+      return signedGoogle() && exists(/databases/$(database)/documents/config/teamAdmin)
         && request.auth.token.email == get(/databases/$(database)/documents/config/teamAdmin).data.email;
     }
+    function memberRole() {
+      return get(/databases/$(database)/documents/accessMembers/$(request.auth.token.email)).data.role;
+    }
+    function isMember() {
+      return signedGoogle() && (bootstrapAdmin() || (exists(/databases/$(database)/documents/accessMembers/$(request.auth.token.email))
+        && memberRole() in ['admin','editor','viewer']));
+    }
+    function directoryAdmin() {
+      return signedGoogle() && (bootstrapAdmin() || (exists(/databases/$(database)/documents/accessMembers/$(request.auth.token.email)) && memberRole() == 'admin'));
+    }
+    function canEdit() {
+      return signedGoogle() && (bootstrapAdmin() || (exists(/databases/$(database)/documents/accessMembers/$(request.auth.token.email)) && memberRole() in ['admin','editor']));
+    }
+    function owns(uid) { return isMember() && request.auth.uid == uid; }
+    function approvedCompanyMailbox() {
+      return canEdit() && exists(/databases/$(database)/documents/config/emailImport)
+        && request.auth.token.email == get(/databases/$(database)/documents/config/emailImport).data.companyEmail;
+    }
+    // Only approved administrators may enumerate legacy document libraries.
+    // This group rule is intentionally list-only; ordinary members cannot query other users' libraries.
+    match /{parent=**}/documents/{docId} {
+      allow list: if directoryAdmin();
+    }
+    function migrationCreate(docId) {
+      let d = request.resource.data;
+      let uid = d.get('legacyOwnerUid', '');
+      let sourceId = d.get('legacySourceId', '');
+      let source = /databases/$(database)/documents/users/$(uid)/documents/$(sourceId);
+      return directoryAdmin() && uid is string && uid.size() > 0 && sourceId is string && sourceId.size() > 0
+        && d.migrationPending == true && d.ownerUid == uid && d.id == docId
+        && exists(source) && d.diff(get(source).data).affectedKeys().hasOnly(['id','ownerUid','legacyOwnerUid','legacySourceId','migrationPending']);
+    }
+    function migrationPage(docId, pageId) {
+      let dest = getAfter(/databases/$(database)/documents/workspaces/company/documents/$(docId)).data;
+      let uid = dest.get('legacyOwnerUid', '');
+      let sourceId = dest.get('legacySourceId', '');
+      let source = /databases/$(database)/documents/users/$(uid)/documents/$(sourceId)/pages/$(pageId);
+      return directoryAdmin() && dest.get('migrationPending', false) == true
+        && uid is string && uid.size() > 0 && sourceId is string && sourceId.size() > 0
+        && exists(source) && request.resource.data == get(source).data;
+    }
     match /config/teamAdmin {
-      allow get: if request.auth != null && request.auth.token.email_verified == true
-        && request.auth.token.email == resource.data.email;
+      allow get: if signedGoogle() && request.auth.token.email == resource.data.email;
       allow list, write: if false;
     }
     match /config/emailImport {
-      allow get: if request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && request.auth.token.email_verified == true && request.auth.token.email == resource.data.companyEmail;
+      allow get: if canEdit() && request.auth.token.email == resource.data.companyEmail;
       allow list, write: if false;
+    }
+    match /accessMembers/{email} {
+      // The user may check their own membership even before being approved.
+      allow get: if signedGoogle() && (request.auth.token.email == email || directoryAdmin());
+      allow list: if directoryAdmin() && request.query.limit <= 100;
+      allow create, update: if directoryAdmin() && email != request.auth.token.email
+        && exists(/databases/$(database)/documents/config/teamAdmin)
+        && email != get(/databases/$(database)/documents/config/teamAdmin).data.email
+        && email.matches('^[^ /@]+@[^ /@]+[.][^ /@]+$') && email.size() <= 254
+        && request.resource.data.keys().hasOnly(['email','role','updatedAt','updatedBy'])
+        && request.resource.data.email == email
+        && request.resource.data.role in ['admin','editor','viewer','revoked']
+        && request.resource.data.updatedAt == request.time && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
     }
     match /users/{uid} {
       allow get: if owns(uid) || directoryAdmin();
       allow list: if directoryAdmin() && request.query.limit <= 100;
       allow create, update: if owns(uid) && request.resource.data.uid == uid && request.resource.data.email == request.auth.token.email && request.resource.data.keys().hasOnly(['uid','displayName','email','photoURL','createdAt','lastLoginAt']);
       match /documents/{docId} {
-        allow read: if owns(uid);
-        allow create: if owns(uid) && request.resource.data.ownerUid == uid
-          && (request.resource.data.get('sourceKind', '') != 'gmail' ||
-              (approvedCompanyMailbox() && request.resource.data.mailbox == request.auth.token.email
-                && docId == 'gmail_' + request.resource.data.gmailMessageId))
-          && (request.resource.data.get('sourceKind', '') != 'drive' ||
-              (approvedCompanyMailbox() && request.resource.data.mailbox == request.auth.token.email
-                && docId == 'drive_' + request.resource.data.driveFileId))
-          && (request.resource.data.get('sourceKind', '') != 'github' ||
-              (approvedCompanyMailbox() && request.resource.data.mailbox == request.auth.token.email
-                && docId.matches('^github_[a-f0-9]{64}$')));
-        allow delete: if owns(uid) && resource.data.sourceKind in ['gmail', 'drive', 'github'];
+        allow read: if owns(uid) || directoryAdmin();
+        // Legacy library is retained for reading and admin consolidation. New sources go to Company.
+        allow create, update: if false;
+        allow delete: if false;
         match /pages/{pageId} {
-          allow read: if owns(uid);
-          allow delete: if owns(uid) && get(/databases/$(database)/documents/users/$(uid)/documents/$(docId)).data.sourceKind in ['gmail', 'drive', 'github'];
-          allow create: if owns(uid) && getAfter(/databases/$(database)/documents/users/$(uid)/documents/$(docId)).data.ownerUid == uid;
+          allow read: if owns(uid) || directoryAdmin();
+          allow create, update, delete: if false;
         }
       }
       match /preferences/alerts {
@@ -62,8 +101,9 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time;
       }
       match /intelligence/{sourceId} {
-        allow read, delete: if owns(uid);
-        allow create, update: if owns(uid) && request.resource.data.ownerUid == uid
+        allow read: if owns(uid) || directoryAdmin();
+        allow delete: if owns(uid) && canEdit();
+        allow create, update: if owns(uid) && canEdit() && request.resource.data.ownerUid == uid
           && request.resource.data.sourceId == sourceId
           && exists(/databases/$(database)/documents/users/$(uid)/documents/$(sourceId))
           && request.resource.data.keys().hasOnly(['ownerUid','sourceId','items','alerts','analyzedAt'])
@@ -72,20 +112,99 @@ service cloud.firestore {
           && request.resource.data.analyzedAt == request.time;
       }
       match /tasks/{taskId} {
-        allow read, delete: if owns(uid);
-        allow create: if owns(uid) && request.resource.data.ownerUid == uid
+        allow read: if owns(uid);
+        allow delete: if owns(uid) && canEdit();
+        allow create: if owns(uid) && canEdit() && request.resource.data.ownerUid == uid
           && request.resource.data.keys().hasOnly(['ownerUid','title','due','status','sourceId','createdAt'])
           && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
           && request.resource.data.due is string && (request.resource.data.due == '' || request.resource.data.due.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
           && request.resource.data.status == 'Pending' && request.resource.data.sourceId is string
           && (request.resource.data.sourceId == '' || exists(/databases/$(database)/documents/users/$(uid)/documents/$(request.resource.data.sourceId)))
           && request.resource.data.createdAt == request.time;
-        allow update: if owns(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        allow update: if owns(uid) && canEdit() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
           && request.resource.data.status in ['Pending','Completed'];
       }
       match /meetings/{meetingId} {
-        allow read, delete: if owns(uid);
-        allow create: if owns(uid) && request.resource.data.ownerUid == uid
+        allow read: if owns(uid);
+        allow delete: if owns(uid) && canEdit();
+        allow create: if owns(uid) && canEdit() && request.resource.data.ownerUid == uid
+          && request.resource.data.keys().hasOnly(['ownerUid','title','date','startTime','endTime','timezone','sourceId','sourceLabel','evidence','createdAt'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
+          && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.startTime is string && request.resource.data.endTime is string
+          && request.resource.data.timezone is string && request.resource.data.timezone.size() <= 80
+          && request.resource.data.createdAt == request.time;
+      }
+      match /workspaceState/company {
+        match /preferences/alerts {
+          allow read: if owns(uid);
+          allow create, update: if owns(uid) && request.resource.data.ownerUid == uid
+            && request.resource.data.keys().hasOnly(['ownerUid','reads'])
+            && request.resource.data.reads is map && request.resource.data.reads.size() <= 1000;
+        }
+        match /chats/{chatId} {
+          allow read, delete: if owns(uid);
+          allow create, update: if owns(uid) && request.resource.data.ownerUid == uid
+            && request.resource.data.keys().hasOnly(['ownerUid','title','messages','updatedAt'])
+            && request.resource.data.title is string && request.resource.data.title.size() <= 100
+            && request.resource.data.messages is list && request.resource.data.messages.size() <= 30
+            && request.resource.data.updatedAt == request.time;
+        }
+      }
+    }
+    match /workspaces/company {
+      match /documents/{docId} {
+        allow read: if isMember();
+        allow create: if (canEdit() && request.resource.data.ownerUid == request.auth.uid
+          && !request.resource.data.keys().hasAny(['legacyOwnerUid','legacySourceId','migrationPending'])
+          && (request.resource.data.get('sourceKind', '') != 'gmail' ||
+              (approvedCompanyMailbox() && request.resource.data.mailbox == request.auth.token.email
+                && docId == 'gmail_' + request.resource.data.gmailMessageId))
+          && (request.resource.data.get('sourceKind', '') != 'drive' ||
+              (approvedCompanyMailbox() && request.resource.data.mailbox == request.auth.token.email
+                && docId == 'drive_' + request.resource.data.driveFileId))
+          && (request.resource.data.get('sourceKind', '') != 'github' ||
+              (approvedCompanyMailbox() && request.resource.data.mailbox == request.auth.token.email
+                && docId.matches('^github_[a-f0-9]{64}$')))) || migrationCreate(docId);
+        allow update: if directoryAdmin() && resource.data.get('migrationPending', false) == true
+          && request.resource.data.migrationPending == false
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['migrationPending']);
+        allow delete: if canEdit();
+        match /pages/{pageId} {
+          allow read: if isMember() && exists(/databases/$(database)/documents/workspaces/company/documents/$(docId));
+          allow delete: if canEdit() && exists(/databases/$(database)/documents/workspaces/company/documents/$(docId));
+          allow create: if (canEdit() && getAfter(/databases/$(database)/documents/workspaces/company/documents/$(docId)).data.ownerUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/workspaces/company/documents/$(docId)).data.get('migrationPending',false) == false) || migrationPage(docId,pageId);
+        }
+      }
+      match /intelligence/{sourceId} {
+        allow read: if isMember();
+        allow delete: if canEdit();
+        allow create, update: if canEdit() && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.sourceId == sourceId
+          && exists(/databases/$(database)/documents/workspaces/company/documents/$(sourceId))
+          && request.resource.data.keys().hasOnly(['ownerUid','sourceId','items','alerts','analyzedAt'])
+          && request.resource.data.items is list && request.resource.data.items.size() <= 8
+          && request.resource.data.alerts is list && request.resource.data.alerts.size() <= 2
+          && request.resource.data.analyzedAt == request.time;
+      }
+      match /tasks/{taskId} {
+        allow read: if isMember();
+        allow delete: if canEdit();
+        allow create: if canEdit() && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['ownerUid','title','due','status','sourceId','createdAt'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
+          && request.resource.data.due is string && (request.resource.data.due == '' || request.resource.data.due.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+          && request.resource.data.status == 'Pending' && request.resource.data.sourceId is string
+          && (request.resource.data.sourceId == '' || exists(/databases/$(database)/documents/workspaces/company/documents/$(request.resource.data.sourceId)))
+          && request.resource.data.createdAt == request.time;
+        allow update: if canEdit() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['Pending','Completed'];
+      }
+      match /meetings/{meetingId} {
+        allow read: if isMember();
+        allow delete: if canEdit();
+        allow create: if canEdit() && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.keys().hasOnly(['ownerUid','title','date','startTime','endTime','timezone','sourceId','sourceLabel','evidence','createdAt'])
           && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
           && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -94,7 +213,6 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time;
       }
     }
-    // Old shared demo collection and everything else: deny by default.
     match /{document=**} { allow read, write: if false; }
   }
 }

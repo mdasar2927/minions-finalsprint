@@ -1,7 +1,7 @@
 """ARCHIV's hosted inference proxy, adapted from archiv_local.py."""
 import json
 import base64
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 import os
 from http.server import BaseHTTPRequestHandler
 from urllib.request import Request, urlopen
@@ -54,7 +54,30 @@ class handler(BaseHTTPRequestHandler):
             return (401, 'Firebase session expired or invalid.') if exc.code in (400,401,403) else (503,'Firebase verification unavailable.')
         except (URLError, TimeoutError, ValueError, TypeError):
             return 503, 'Firebase verification unavailable.'
-        return 200, ''
+        # The same Firebase token must be allowed to read an active role record.
+        # Firestore validates the ID token and rules; no service-account bypass.
+        email = users[0].get('email', '')
+        if not email or not users[0].get('emailVerified') or email != claims.get('email'):
+            return 403, 'A verified Google email is required.'
+        base = 'https://firestore.googleapis.com/v1/projects/' + FIREBASE_PROJECT + '/databases/(default)/documents/'
+        def read_doc(path):
+            req = Request(base + path, headers={'Authorization': 'Bearer ' + token, 'Accept':'application/json'})
+            try:
+                with urlopen(req, timeout=10) as response:
+                    return json.load(response).get('fields', {})
+            except HTTPError as exc:
+                if exc.code in (403,404): return {}
+                raise
+        try:
+            root = read_doc('config/teamAdmin')
+            if root.get('email', {}).get('stringValue') == email:
+                return 200, ''
+            member = read_doc('accessMembers/' + quote(email, safe=''))
+            if member.get('email', {}).get('stringValue') == email and member.get('role', {}).get('stringValue') in ('admin','editor','viewer'):
+                return 200, ''
+            return 403, 'ARCHIV access has not been approved or was revoked.'
+        except (HTTPError, URLError, TimeoutError, ValueError, TypeError, AttributeError):
+            return 503, 'Access verification unavailable.'
 
     def do_POST(self):
         # Browser cross-site requests are rejected; Firebase token verification follows.
