@@ -1,18 +1,97 @@
-ARCHIV v7 — Start with SOURCE_INBOX_REASONING_SETUP.txt and GITHUB_SETUP.txt.
-Older Gmail/Drive/PDF setup documents are included for reference.
+ARCHIV – Setup and Deployment Guide
+Version-specific instructions
+- ARCHIV v8: Read README_V8.txt before deploying. Publish the new Firestore rules first.
+- ARCHIV v7: Start with SOURCE_INBOX_REASONING_SETUP.txt and GITHUB_SETUP.txt.
+- ARCHIV v4: Read ATTACHMENTS_AND_ALERTS.txt for Gmail attachments and alerts. For first-time Gmail setup, refer to EMAIL_SETUP.txt.
+- ARCHIV v2: Introduces Google authentication and meeting management.
+Older Gmail, Drive and PDF setup documents are included for reference. Keep a backup of your existing live project before upgrading.
+1. Firebase Authentication
+1. Open Firebase Console.
+2. Select the archiv-minions project.
+3. Navigate to Authentication → Get started → Sign-in method.
+4. Enable Google authentication.
+5. Select a support email and save.
+6. Navigate to Authentication → Settings → Authorized domains.
+7. Add your stable Vercel hostname without https://.
+8. Add localhost if testing locally.
+Popup sign-in is used, so ensure popups are allowed. Authorize preview hostnames when required.
+2. Firestore Security Rules
+1. Navigate to Firestore → Rules.
+2. Copy the contents of firestore.rules.
+3. Replace the old temporary public rules.
+4. Click Publish.
+Alternatively, deploy using:
+firebase deploy --only firestore:rules --project archiv-minions
 
-ARCHIV v4 — Gmail attachments and alerts
-For this update, read ATTACHMENTS_AND_ALERTS.txt first. For first-time Gmail setup, see EMAIL_SETUP.txt.
 
-ARCHIV v2 — Google authentication and meetings
-Built from the previously delivered ARCHIV_online.zip; keep a backup of your live project.
+Firebase CLI and authentication are required for this command.
 
-1. Firebase console > archiv-minions > Authentication > Get started > Sign-in method > Google > Enable. Select a support email, save.
-2. Authentication > Settings > Authorized domains > Add domain. Enter your stable Vercel hostname (no https://). Add localhost if testing locally. Popup sign-in is used; allow popups. For previews, authorize their actual hostnames as needed.
-3. Firestore > Rules: copy firestore.rules, replace old temporary public rules and Publish. This denies old shared demo data. If this project also hosts unrelated apps, merge their legitimate rules instead of replacing them blindly; never leave a broad public allow. Alternatively run firebase deploy --only firestore:rules --project archiv-minions from this folder (firebase-tools and login required). No Firebase Hosting deployment needed.
-4. Copy public/index.html, api/adaption.py and vercel.json into the existing linked Vercel project; keep its .vercel directory and existing ADAPTION_API_KEY production variable. No new Vercel secret required. Keep firestore.rules for reference; do not put it in public/. Run npx vercel --prod. Rotate any previously exposed Adaption key.
-5. Sign in. users/{uid} profile appears in Firestore. Upload a PDF, ask AI a question, open Meetings & Tasks (under the existing Tasks route), paste a meeting request or choose an uploaded PDF. Review extracted fields, confirm, check dashboard calendar, refresh and confirm persistence. Use a second Google account to check isolation and sign out to check the login gate. Direct POST without token should return 401 (with a same-origin header).
+Important: If the Firebase project hosts unrelated applications, merge their legitimate rules instead of replacing them blindly. Firebase Hosting deployment is not required.
+3. Vercel Deployment
+Copy the following files into the existing linked Vercel project:
+ARCHIV_online/
+├── .vercel/
+├── public/
+│   └── index.html
+├── api/
+│   └── adaption.py
+├── firestore.rules
+└── vercel.json
 
-DATA: users/{uid}/documents/{documentId}/pages/{pageNumber}; users/{uid}/meetings/{meetingId}. Old archivTestDocuments records are not copied or deleted. Reupload your own PDFs or migrate via a trusted admin after choosing each owner. Other original prototype pages remain demos. Manual tasks are session-only, meeting records persist. Meeting extraction is on demand, with an opt-in checkbox on PDF upload; no Gmail/Google Calendar sync or invitations. Timezone is reviewable and dates are stored as entered. One AI request per extraction, up to 3 proposals. No auto-retry. PDFs over 12000 extracted chars should be pasted in sections for meeting extraction. Signed-in users can consume credits; no quota or invite restriction yet. No live deployment or Firebase rule emulator test was performed here. Test with dummy data first.
 
-V8 upgrade: read README_V8.txt before deploying. Publish new Firestore rules FIRST.
+Preserve the existing .vercel directory and ADAPTION_API_KEY production environment variable.
+
+Deploy using:
+npx vercel --prod
+
+
+No new Vercel secret is required for the v2 setup. Rotate any previously exposed Adaption API key. Do not place firestore.rules inside public/.
+4. Testing and Verification
+1. Sign in using Google.
+2. Verify that the users/{uid} profile appears in Firestore.
+3. Upload a PDF and ask the AI a question.
+4. Open Meetings & Tasks under the existing Tasks route.
+5. Paste a meeting request or select an uploaded PDF.
+6. Review the extracted fields and confirm.
+7. Check the dashboard calendar.
+8. Refresh and verify data persistence.
+9. Sign in using another Google account to verify data isolation.
+10. Sign out and verify the login gate.
+11. Verify that a direct POST request without a token returns HTTP 401 when using a same-origin header.
+5. Firestore Data Structure
+users/
+└── {uid}/
+    ├── documents/
+    │   └── {documentId}/
+    │       └── pages/
+    │           └── {pageNumber}
+    └── meetings/
+        └── {meetingId}
+
+
+Old archivTestDocuments records are neither copied nor deleted. Users must reupload their PDFs or migrate them through a trusted administrator after identifying their respective owners.
+6. Features and Limitations (v2)
+Feature	Status
+Google authentication	Supported
+User data isolation	Supported
+PDF uploads	Supported
+AI document queries	Supported
+Meeting extraction	On demand
+Meeting persistence	Supported
+Manual task persistence	Session only
+Gmail synchronization	Not supported in v2
+Google Calendar synchronization	Not supported in v2
+Automatic invitations	Not supported
+Timezone review	Supported
+AI requests per extraction	1
+Maximum meeting proposals	3
+Automatic retry	Not supported
+User credit quota	Not implemented
+Invite restrictions	Not implemented
+
+PDFs exceeding 12,000 extracted characters should be pasted in smaller sections for meeting extraction. Signed-in users can consume AI credits.
+7. Final Upgrade Notes
+- Read the version-specific documentation before deployment.
+- Publish the latest Firestore rules before deploying v8.
+- Preserve existing environment variables and project configurations.
+- Test using dummy data before production use.
